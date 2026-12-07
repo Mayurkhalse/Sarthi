@@ -83,7 +83,7 @@ class RuffRunner(Runner):
                 break
 
             file_args = [str(f.relative_to(ctx.project_root)) for f in batch]
-            cmd = [bin_path, "check", "--force-exclude", "--output-format=json", *file_args]
+            cmd = [bin_path, "check", "--no-cache", "--force-exclude", "--output-format=json", *file_args]
 
             safe_env = build_sanitized_subprocess_env(ctx.project_root)
             timeout_seconds = 30.0
