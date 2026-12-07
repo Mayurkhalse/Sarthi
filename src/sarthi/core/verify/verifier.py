@@ -198,7 +198,7 @@ class Verifier:
         all_runners = [
             SecretsRunner(),
             RuffRunner(),
-            SemgrepRunner(),
+            SemgrepRunner(sandbox_mgr=self.sandbox_mgr, sandbox_policy=self.sandbox_policy),
             ESLintRunner(sandbox_mgr=self.sandbox_mgr, sandbox_policy=self.sandbox_policy),
             TestRunner(
                 self.trust_mgr,
