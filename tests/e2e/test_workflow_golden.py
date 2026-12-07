@@ -9,11 +9,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from sarthi.core.verify.trust import CommandTrustManager
 
 from .fixtures import VALID_RATE_LIMIT_PATCH, create_login_api_fixture
 from .host_adapter import DeterministicHostAgentAdapter
 from .reporter import E2EScenarioReport
+
+
+@pytest.fixture(autouse=True)
+def _use_test_only_subprocess_sandbox(test_only_subprocess_sandbox: None) -> None:
+    """Golden E2E workflow tests use the test-only subprocess double for Verifier."""
+    pass
 
 GOLDEN_PROMPT = (
     "Add rate limiting to the login API. Follow the existing project architecture, "

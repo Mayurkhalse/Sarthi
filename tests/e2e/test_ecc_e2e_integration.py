@@ -9,11 +9,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from sarthi.core.resources.compiler import ContextCompiler
 from sarthi.core.verify.trust import CommandTrustManager
 from sarthi.mcp.tools import MCPToolHandlers
 
 from .fixtures import create_login_api_fixture
+
+
+@pytest.fixture(autouse=True)
+def _use_test_only_subprocess_sandbox(test_only_subprocess_sandbox: None) -> None:
+    """ECC E2E integration tests use the test-only subprocess double for Verifier."""
+    pass
 
 SCENARIO_PROMPT = (
     "Build a production-ready authentication module using FastAPI and PostgreSQL. "

@@ -5,12 +5,20 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from sarthi.eval.config import LiveEvalConfig
 from sarthi.eval.experiment import ComparativeEvaluationHarness, ExperimentResult
 from sarthi.eval.providers.base import ProviderResponse, ToolCall
 from sarthi.eval.providers.mock import MockProviderAdapter
 from sarthi.eval.reporter import EvaluationReporter
 from sarthi.eval.scenarios import SCENARIO_FASTAPI_RATE_LIMIT
+
+
+@pytest.fixture(autouse=True)
+def _use_test_only_subprocess_sandbox(test_only_subprocess_sandbox: None) -> None:
+    """Eval harness unit tests use the test-only subprocess double for Verifier."""
+    pass
 
 
 def test_comparative_evaluation_harness(tmp_path):
