@@ -1,4 +1,4 @@
-name: Security Sandbox Penetration (Linux & Windows)
+name: Security Sandbox Penetration (Linux, Windows & macOS)
 
 on:
   push:
@@ -112,3 +112,43 @@ jobs:
           SARTHI_SANDBOX_CERTIFIED: "1"
         run: |
           uv run pytest -m security_ci_only tests/e2e/test_windows_sandbox_kernel_penetration.py -v --durations=0
+
+  macos-seatbelt-penetration:
+    name: macOS Seatbelt Penetration (Deprecated Mechanism)
+    runs-on: macos-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v2
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Audit macOS Host & sandbox-exec Availability
+        run: |
+          sw_vers
+          which sandbox-exec
+          sandbox-exec -p '(version 1)(allow default)' /usr/bin/true
+
+      - name: Run macOS Sandbox Unit Tests
+        run: uv run pytest tests/unit/test_macos_sandbox.py -v
+
+      - name: Run macOS Adversarial Security Penetration Tests
+        run: |
+          uv run pytest -m security_ci_only tests/e2e/test_macos_sandbox_kernel_penetration.py -v --durations=0 --junitxml=macos-penetration-results.xml
+
+      - name: Upload macOS Penetration Test Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-seatbelt-penetration-report
+          path: macos-penetration-results.xml
+          if-no-files-found: warn
