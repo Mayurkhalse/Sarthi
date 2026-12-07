@@ -15,13 +15,17 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 from sarthi.core.sandbox.base import BaseSandboxBackend
 from sarthi.core.sandbox.exceptions import (
     SandboxCapabilityUnavailableError,
+    SandboxError,
     SandboxExecutionError,
     SandboxInitializationError,
 )
@@ -411,6 +415,92 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
         self._active_profile = self.generate_sbpl_profile(policy, ws_resolved)
         self._initialized = True
 
+    def _build_sanitized_env(
+        self,
+        policy: SandboxPolicy,
+        workspace_root: Path,
+        env: dict[str, str] | None = None,
+    ) -> dict[str, str]:
+        """Builds a minimal, sanitized environment dictionary for the sandboxed subprocess."""
+        safe_env: dict[str, str] = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"),
+            "LANG": os.environ.get("LANG", "en_US.UTF-8"),
+            "LC_ALL": os.environ.get("LC_ALL", "en_US.UTF-8"),
+            "HOME": str(workspace_root),
+            "TMPDIR": str(workspace_root),
+        }
+        if policy.extra_env:
+            safe_env.update(policy.extra_env)
+        if env:
+            safe_env.update(env)
+        return safe_env
+
+    def _write_temp_profile(self, profile_content: str) -> Path:
+        """Writes an SBPL profile to a restrictive-permission temporary file."""
+        tmp_file = tempfile.NamedTemporaryFile(
+            mode="w",
+            suffix=".sb",
+            prefix="sarthi_seatbelt_",
+            delete=False,
+            encoding="utf-8",
+        )
+        profile_path = Path(tmp_file.name)
+        try:
+            tmp_file.write(profile_content)
+            tmp_file.flush()
+        finally:
+            tmp_file.close()
+
+        os.chmod(profile_path, 0o600)
+        self._temp_profile_paths.append(profile_path)
+        return profile_path
+
+    def build_sandbox_exec_args(
+        self,
+        profile_path: Path,
+        command: list[str],
+    ) -> list[str]:
+        """Constructs the safe subprocess argument array for sandbox-exec."""
+        if not self._sandbox_exec_path:
+            raise SandboxCapabilityUnavailableError("sandbox-exec binary not found on macOS host.")
+        if not command:
+            raise SandboxExecutionError("Command must be a non-empty list of arguments.")
+        for arg in command:
+            if not isinstance(arg, str) or "\x00" in arg:
+                raise SandboxExecutionError(f"Invalid command argument: {arg!r}")
+
+        return [self._sandbox_exec_path, "-f", str(profile_path), *command]
+
+    def _terminate_process_group(self, proc: subprocess.Popen[str]) -> tuple[str, str]:
+        """Gracefully terminates a process group with SIGTERM, escalating to SIGKILL."""
+        if hasattr(os, "killpg") and hasattr(os, "getpgid"):
+            try:
+                pgid = os.getpgid(proc.pid)
+                os.killpg(pgid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            except Exception:
+                proc.terminate()
+        else:
+            proc.terminate()
+
+        time.sleep(0.2)
+        try:
+            stdout, stderr = proc.communicate(timeout=0.8)
+            return stdout or "", stderr or ""
+        except subprocess.TimeoutExpired:
+            if hasattr(os, "killpg") and hasattr(os, "getpgid"):
+                try:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                except Exception:
+                    proc.kill()
+            else:
+                proc.kill()
+            stdout, stderr = proc.communicate()
+            return stdout or "", stderr or ""
+
     def run(
         self,
         command: list[str],
@@ -418,13 +508,100 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
         workspace_root: Path,
         env: dict[str, str] | None = None,
     ) -> SandboxResult:
+        """Executes a command inside a macOS Seatbelt sandbox-exec boundary.
+
+        Fails closed unless policy.allow_deprecated_mechanisms=True is explicitly set.
+        """
+        if sys.platform != "darwin":
+            raise SandboxCapabilityUnavailableError("macOS Seatbelt backend is only supported on Darwin.")
+
         if not policy.allow_deprecated_mechanisms:
             raise SandboxCapabilityUnavailableError(
-                "Execution blocked: macOS Seatbelt is marked DEPRECATED. Fail-closed."
+                "Execution blocked: macOS Seatbelt is marked DEPRECATED. "
+                "Set policy.allow_deprecated_mechanisms=True to allow experimental execution."
             )
-        raise SandboxExecutionError(
-            "macOS Seatbelt live execution scheduled for Milestone SEC-01C.5. Fail-closed."
-        )
+
+        if not self.is_available():
+            raise SandboxCapabilityUnavailableError("sandbox-exec binary not found on macOS host.")
+
+        if not self._initialized:
+            self.initialize(policy, workspace_root)
+
+        ws_resolved = _validate_and_resolve_path(workspace_root, must_exist=True)
+        profile_content = self.generate_sbpl_profile(policy, ws_resolved, command=command)
+        profile_path = self._write_temp_profile(profile_content)
+        full_cmd = self.build_sandbox_exec_args(profile_path, command)
+        safe_env = self._build_sanitized_env(policy, ws_resolved, env=env)
+
+        start_time = time.monotonic()
+        proc: subprocess.Popen[str] | None = None
+        cleanup_successful = True
+        evidence_trace = [
+            "Executed under macOS sandbox-exec (MechanismMaturity.DEPRECATED).",
+            f"SBPL profile applied from {profile_path.name}.",
+        ]
+
+        try:
+            proc = subprocess.Popen(
+                full_cmd,
+                cwd=str(ws_resolved),
+                env=safe_env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+                close_fds=True,
+            )
+
+            stdout, stderr = proc.communicate(timeout=policy.limits.timeout_seconds)
+            duration = time.monotonic() - start_time
+            return SandboxResult(
+                command=command,
+                exit_code=proc.returncode,
+                stdout=stdout,
+                stderr=stderr,
+                timed_out=False,
+                duration_seconds=duration,
+                capability_report=self.detect_capabilities(ws_resolved),
+                cleanup_successful=cleanup_successful,
+                evidence_trace=evidence_trace,
+            )
+
+        except subprocess.TimeoutExpired:
+            stdout, stderr = ("", "")
+            if proc is not None:
+                stdout, stderr = self._terminate_process_group(proc)
+            duration = time.monotonic() - start_time
+            return SandboxResult(
+                command=command,
+                exit_code=-1,
+                stdout=stdout,
+                stderr=stderr,
+                timed_out=True,
+                duration_seconds=duration,
+                capability_report=self.detect_capabilities(ws_resolved),
+                cleanup_successful=cleanup_successful,
+                evidence_trace=evidence_trace,
+            )
+
+        except Exception as e:
+            if proc is not None and proc.poll() is None:
+                try:
+                    self._terminate_process_group(proc)
+                except Exception:
+                    pass
+            if isinstance(e, SandboxError):
+                raise
+            raise SandboxExecutionError(f"macOS Seatbelt execution failed: {e}") from e
+
+        finally:
+            try:
+                profile_path.unlink(missing_ok=True)
+            except OSError:
+                cleanup_successful = False
+            if profile_path in self._temp_profile_paths:
+                self._temp_profile_paths.remove(profile_path)
 
     def cleanup(self) -> None:
         for path in self._temp_profile_paths:
