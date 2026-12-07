@@ -200,7 +200,11 @@ class Verifier:
             RuffRunner(),
             SemgrepRunner(),
             ESLintRunner(),
-            TestRunner(self.trust_mgr, sandbox_mgr=self.sandbox_mgr),
+            TestRunner(
+                self.trust_mgr,
+                sandbox_mgr=self.sandbox_mgr,
+                sandbox_policy=self.sandbox_policy,
+            ),
             checklist_runner,
         ]
 

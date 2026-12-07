@@ -3,11 +3,18 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
-from sarthi.core.models import Finding, RunContext, Severity
+from sarthi.core.models import Finding, RunContext, Severity, SkippedCheck
 from sarthi.core.sandbox.exceptions import SandboxError
 from sarthi.core.sandbox.manager import SandboxManager
+from sarthi.core.sandbox.policy import (
+    FilesystemPolicy,
+    NetworkPolicy,
+    ResourceLimits,
+    SandboxPolicy,
+)
 from sarthi.core.verify.runners.base import Runner
 from sarthi.core.verify.trust import (
     CommandTrustError,
@@ -26,9 +33,13 @@ class TestRunner(Runner):
         self,
         trust_mgr: CommandTrustManager | None = None,
         sandbox_mgr: SandboxManager | None = None,
+        sandbox_policy: SandboxPolicy | None = None,
     ) -> None:
         self.trust_mgr = trust_mgr or CommandTrustManager()
+        # Note: sandbox_mgr=None is strictly for standalone/unit-test usage; Verifier always injects SandboxManager.
         self.sandbox_mgr = sandbox_mgr
+        self.sandbox_policy = sandbox_policy
+        self.skipped: list[SkippedCheck] = []
 
     @property
     def name(self) -> str:
@@ -140,18 +151,51 @@ class TestRunner(Runner):
         return self._resolve_command(ctx) is not None
 
     def run(self, ctx: RunContext, files: list[Path]) -> list[Finding]:
+        self.skipped = []
         cmd = self._resolve_command(ctx)
         if not cmd:
             return []
 
         findings: list[Finding] = []
         safe_env = build_sanitized_subprocess_env(ctx.project_root)
+        timeout_seconds = 60.0
+        if ctx.deadline is not None:
+            remaining = ctx.deadline - time.perf_counter()
+            if remaining <= 0:
+                self.skipped.append(
+                    SkippedCheck(
+                        check=self.name,
+                        reason="Skipped: wall-clock budget expired before test execution.",
+                        required=self.required,
+                    )
+                )
+                return []
+            timeout_seconds = min(timeout_seconds, remaining)
+
         try:
             if self.sandbox_mgr is not None:
-                sandbox_res = self.sandbox_mgr.run(cmd, ctx.project_root, custom_env=safe_env)
+                active_policy = self.sandbox_policy or SandboxPolicy(
+                    network=NetworkPolicy.BLOCKED,
+                    filesystem=FilesystemPolicy.STAGED_ISOLATED,
+                    limits=ResourceLimits(timeout_seconds=timeout_seconds),
+                )
+                sandbox_res = self.sandbox_mgr.run(
+                    cmd,
+                    ctx.project_root,
+                    policy=active_policy,
+                    custom_env=safe_env,
+                )
                 returncode = sandbox_res.exit_code
-                summary = (sandbox_res.stderr.strip() or sandbox_res.stdout.strip())
+                summary = sandbox_res.stderr.strip() or sandbox_res.stdout.strip()
                 timed_out = sandbox_res.timed_out
+                if not sandbox_res.cleanup_successful:
+                    self.skipped.append(
+                        SkippedCheck(
+                            check=self.name,
+                            reason="Sandbox cleanup did not complete cleanly after test execution.",
+                            required=self.required,
+                        )
+                    )
             else:
                 res = subprocess.run(
                     cmd,
@@ -159,15 +203,15 @@ class TestRunner(Runner):
                     env=safe_env,
                     capture_output=True,
                     text=True,
-                    timeout=60,
+                    timeout=timeout_seconds,
                     shell=False,
                 )
                 returncode = res.returncode
-                summary = (res.stderr.strip() or res.stdout.strip())
+                summary = res.stderr.strip() or res.stdout.strip()
                 timed_out = False
 
             if timed_out:
-                raise subprocess.TimeoutExpired(cmd, 60)
+                raise subprocess.TimeoutExpired(cmd, timeout_seconds)
 
             if returncode != 0:
                 last_lines = "\n".join(summary.splitlines()[-6:]) if summary else "Tests exited with error"
