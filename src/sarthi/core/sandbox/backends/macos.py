@@ -373,8 +373,9 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
         for s_path in sorted(set(sensitive_targets)):
             try:
                 escaped = _escape_sbpl_string(s_path)
-                # Do not deny if it is strictly inside the explicitly approved workspace
-                if not s_path.startswith(str(ws_resolved)):
+                s_resolved = Path(s_path)
+                # Only skip denial if the approved workspace itself resides inside s_resolved
+                if ws_resolved != s_resolved and not ws_resolved.is_relative_to(s_resolved):
                     lines.append(f'(deny file-read* file-write* (subpath "{escaped}"))')
             except SandboxInitializationError:
                 pass
@@ -499,7 +500,8 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
         except subprocess.TimeoutExpired:
             if hasattr(os, "killpg") and hasattr(os, "getpgid"):
                 try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+                    os.killpg(os.getpgid(proc.pid), sigkill)
                 except ProcessLookupError:
                     pass
                 except Exception:
@@ -555,6 +557,8 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
             self.initialize(policy, workspace_root)
 
         ws_resolved = _validate_and_resolve_path(workspace_root, must_exist=True)
+        if not ws_resolved.is_dir():
+            raise SandboxInitializationError(f"Workspace root is not a directory: {ws_resolved}")
         profile_content = self.generate_sbpl_profile(policy, ws_resolved, command=command)
         profile_path = self._write_temp_profile(profile_content)
         full_cmd = self.build_sandbox_exec_args(profile_path, command)

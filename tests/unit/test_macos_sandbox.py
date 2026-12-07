@@ -427,3 +427,25 @@ def test_macos_backend_cleanup_is_idempotent(tmp_path: Path) -> None:
 
     # Second call must not raise
     backend.cleanup()
+
+
+def test_sbpl_denies_sensitive_subpaths_even_when_workspace_is_home(tmp_path: Path) -> None:
+    """Verifies sensitive home subpaths remain denied even if workspace_root is a broad ancestor."""
+    backend, _ = _make_darwin_backend(tmp_path)
+    policy = SandboxPolicy(allow_deprecated_mechanisms=True)
+    home_dir = Path.home().resolve()
+    sbpl = backend.generate_sbpl_profile(policy, home_dir)
+    ssh_escaped = str(home_dir / ".ssh").replace("\\", "\\\\").replace('"', '\\"')
+    assert f'(deny file-read* file-write* (subpath "{ssh_escaped}"))' in sbpl
+
+
+def test_macos_backend_run_rejects_non_directory_workspace(tmp_path: Path) -> None:
+    """Verifies run() fails closed when workspace_root is a file rather than a directory."""
+    backend, _ = _make_darwin_backend(tmp_path)
+    file_ws = tmp_path / "not_a_dir.txt"
+    file_ws.write_text("hi", encoding="utf-8")
+    policy = SandboxPolicy(allow_deprecated_mechanisms=True)
+
+    with patch("sys.platform", "darwin"), patch("os.path.isfile", return_value=True):
+        with pytest.raises(SandboxInitializationError, match="not a directory"):
+            backend.run(["/usr/bin/true"], policy, file_ws)
