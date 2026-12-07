@@ -1,7 +1,7 @@
 # SEC-01C: OS-Level Subprocess Sandbox Architecture & Threat Model
 
-**Status:** REVISED ARCHITECTURAL SPECIFICATION (SEC-01C.1 - Final Accuracy Revision)  
-**Document Version:** 2.3.0  
+**Status:** COMPLETE — OS-level sandbox backend implementation and CI verification (Runner integration deferred to SEC-01D)  
+**Document Version:** 2.4.0  
 **Author:** Principal Security Architect, OS Security Engineer & CI Test Architect  
 **Base Commit:** `10ff6e67147abda7eb54cc929073f88bd875b39b`  
 **Target Milestone:** SEC-01C (OS-Level Subprocess Sandbox Isolation)  
@@ -534,9 +534,9 @@ An enforcement status of `PASS` is awarded **only** when supported by reproducib
 
 ### Capability & Fallback Matrix:
 
-#### Table 4.1: Current Implementation & Verification Status (SEC-01C.5 Update)
+#### Table 4.1: Current Implementation & Verification Status (SEC-01C Closure)
 
-The following matrix records the **actual, verified status** in the repository today, explicitly distinguishing implemented, tested, unsupported, and deprecated capabilities across platforms. It does **not** claim equivalent security guarantees across Linux, Windows, and macOS:
+The following matrix records the **actual, verified status** of the OS-level sandbox backends (`src/sarthi/core/sandbox/`), explicitly distinguishing implemented, tested, unsupported, and deprecated capabilities across platforms. It does **not** claim equivalent security guarantees across Linux, Windows, and macOS, nor does it claim that all verification runners (`Verifier`, `ESLintRunner`, `SemgrepRunner`, `RuffRunner`) are already wired into `SandboxManager` (scheduled for SEC-01D):
 
 | Platform & Backend | Current Mechanism Maturity | Current Certification Tier | Filesystem Isolation | Network Isolation | Process Isolation | Process-Count Enforcement | Resource Enforcement | Production Certified |
 |---|---|---|---|---|---|---|---|---|
@@ -544,10 +544,10 @@ The following matrix records the **actual, verified status** in the repository t
 | **Linux (bwrap, no cgroup v2)**| `PRODUCTION` | `CAPABILITY_AVAILABLE_UNVERIFIED` | `PASS` (Minimal mount NS) | `PASS` (`--unshare-net`) | `PASS` (PID NS) | `UNSUPPORTED` (Fail-closed on strict) | `UNSUPPORTED` (Fail-closed on strict) | ❌ **NO** (Incomplete resource enforcement) |
 | **Windows (AppContainer + Job)**| `PRODUCTION` | `CI_VERIFIED` / `PRODUCTION_CERTIFIED` (with `SARTHI_SANDBOX_CERTIFIED=1`) | `PASS` (LowBox + additive DACL) | `PASS` (Zero-cap WFP block) | `PASS` (Job Object) | `PASS` (`ActiveProcessLimit`) | `PASS` (`JobMemoryLimit` commit) | **YES (in Windows CI)** |
 | **Windows (Legacy / No AppContainer)**| `LEGACY_UNSUPPORTED` | `IMPLEMENTATION_PENDING` | `UNSUPPORTED` | `UNSUPPORTED` | `UNSUPPORTED` | `UNSUPPORTED` | `UNSUPPORTED` | ❌ **NO** |
-| **macOS (Seatbelt `sandbox-exec`)**| `DEPRECATED` | `CAPABILITY_AVAILABLE_UNVERIFIED` (Pending `macos-latest` CI) | `PASS` (SBPL `(deny default)` — unit-tested; live macOS CI pending) | `PASS` (SBPL `(deny network*)` — unit-tested; live macOS CI pending) | `PASS` (SBPL process/signal rules) | `UNSUPPORTED` (No Seatbelt equivalent) | `UNSUPPORTED` (No Seatbelt equivalent) | ❌ **NO** (Vendor-Deprecated & Incomplete Resource Enforcement) |
+| **macOS (Seatbelt `sandbox-exec`)**| `DEPRECATED` | `CI_VERIFIED` (Requires `allow_deprecated_mechanisms=True`) | `PASS` (SBPL `(deny default)` — verified in `macos-latest` CI) | `PASS` (SBPL `(deny network*)` — verified in `macos-latest` CI) | `PASS` (SBPL process/signal rules) | `UNSUPPORTED` (No Seatbelt equivalent) | `UNSUPPORTED` (No Seatbelt equivalent) | ❌ **NO** (Vendor-Deprecated & Incomplete Resource Enforcement) |
 
 > [!NOTE]
-> See [`docs/security/SEC-01C.4-WINDOWS-APPCONTAINER-JOB-OBJECTS.md`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/docs/security/SEC-01C.4-WINDOWS-APPCONTAINER-JOB-OBJECTS.md) and [`docs/security/SEC-01C.5-MACOS-SEATBELT.md`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/docs/security/SEC-01C.5-MACOS-SEATBELT.md) for platform-specific threat models, limitations, and verification records. SEC-01C closure remains **partially complete** until the `macos-seatbelt-penetration` job executes and passes on `macos-latest` in GitHub Actions.
+> **SEC-01C Closure Evidence:** All three platform CI jobs in [`.github/workflows/security-sandbox.yml`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/.github/workflows/security-sandbox.yml) (`kernel-penetration`, `windows-kernel-penetration`, and `macos-seatbelt-penetration`) passed on GitHub Actions Run [`47863890133`](https://github.com/Mayurkhalse/Sarthi/actions/runs/47863890133) (commit `4648ba6c36ef7f1e996827d660167d9ea4c40173`). See [`docs/security/SEC-01C.4-WINDOWS-APPCONTAINER-JOB-OBJECTS.md`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/docs/security/SEC-01C.4-WINDOWS-APPCONTAINER-JOB-OBJECTS.md), [`docs/security/SEC-01C.5-MACOS-SEATBELT.md`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/docs/security/SEC-01C.5-MACOS-SEATBELT.md), and the next-milestone plan [`docs/security/SEC-01D-VERIFICATION-RUNNER-SANDBOXING.md`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/docs/security/SEC-01D-VERIFICATION-RUNNER-SANDBOXING.md).
 
 #### Table 4.2: Target Architectural Capability Gates & Exit Criteria (Post-Implementation & CI Verification)
 
