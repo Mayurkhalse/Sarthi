@@ -25,6 +25,7 @@ from pathlib import Path
 from sarthi.core.sandbox.base import BaseSandboxBackend
 from sarthi.core.sandbox.exceptions import (
     SandboxCapabilityUnavailableError,
+    SandboxCleanupError,
     SandboxError,
     SandboxExecutionError,
     SandboxInitializationError,
@@ -445,14 +446,21 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
             encoding="utf-8",
         )
         profile_path = Path(tmp_file.name)
+        self._temp_profile_paths.append(profile_path)
         try:
             tmp_file.write(profile_content)
             tmp_file.flush()
         finally:
             tmp_file.close()
 
-        os.chmod(profile_path, 0o600)
-        self._temp_profile_paths.append(profile_path)
+        try:
+            os.chmod(profile_path, 0o600)
+        except OSError as e:
+            profile_path.unlink(missing_ok=True)
+            if profile_path in self._temp_profile_paths:
+                self._temp_profile_paths.remove(profile_path)
+            raise SandboxInitializationError(f"Failed to set restrictive permissions on SBPL profile: {e}") from e
+
         return profile_path
 
     def build_sandbox_exec_args(
@@ -466,7 +474,7 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
         if not command:
             raise SandboxExecutionError("Command must be a non-empty list of arguments.")
         for arg in command:
-            if not isinstance(arg, str) or "\x00" in arg:
+            if not isinstance(arg, str) or not arg or "\x00" in arg:
                 raise SandboxExecutionError(f"Invalid command argument: {arg!r}")
 
         return [self._sandbox_exec_path, "-f", str(profile_path), *command]
@@ -498,8 +506,22 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
                     proc.kill()
             else:
                 proc.kill()
-            stdout, stderr = proc.communicate()
-            return stdout or "", stderr or ""
+            try:
+                stdout, stderr = proc.communicate(timeout=2.0)
+                return stdout or "", stderr or ""
+            except subprocess.TimeoutExpired:
+                # Grandchild may still hold inherited pipe FDs; force close and reap
+                for stream in (proc.stdout, proc.stderr):
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except OSError:
+                            pass
+                try:
+                    proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    pass
+                return "", ""
 
     def run(
         self,
@@ -524,6 +546,11 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
         if not self.is_available():
             raise SandboxCapabilityUnavailableError("sandbox-exec binary not found on macOS host.")
 
+        if policy.limits.timeout_seconds <= 0:
+            raise SandboxInitializationError(
+                f"timeout_seconds must be positive, got: {policy.limits.timeout_seconds}"
+            )
+
         if not self._initialized:
             self.initialize(policy, workspace_root)
 
@@ -535,7 +562,8 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
 
         start_time = time.monotonic()
         proc: subprocess.Popen[str] | None = None
-        cleanup_successful = True
+        result: SandboxResult | None = None
+        exec_exc: Exception | None = None
         evidence_trace = [
             "Executed under macOS sandbox-exec (MechanismMaturity.DEPRECATED).",
             f"SBPL profile applied from {profile_path.name}.",
@@ -556,7 +584,7 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
 
             stdout, stderr = proc.communicate(timeout=policy.limits.timeout_seconds)
             duration = time.monotonic() - start_time
-            return SandboxResult(
+            result = SandboxResult(
                 command=command,
                 exit_code=proc.returncode,
                 stdout=stdout,
@@ -564,7 +592,7 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
                 timed_out=False,
                 duration_seconds=duration,
                 capability_report=self.detect_capabilities(ws_resolved),
-                cleanup_successful=cleanup_successful,
+                cleanup_successful=True,
                 evidence_trace=evidence_trace,
             )
 
@@ -573,7 +601,7 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
             if proc is not None:
                 stdout, stderr = self._terminate_process_group(proc)
             duration = time.monotonic() - start_time
-            return SandboxResult(
+            result = SandboxResult(
                 command=command,
                 exit_code=-1,
                 stdout=stdout,
@@ -581,9 +609,13 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
                 timed_out=True,
                 duration_seconds=duration,
                 capability_report=self.detect_capabilities(ws_resolved),
-                cleanup_successful=cleanup_successful,
+                cleanup_successful=True,
                 evidence_trace=evidence_trace,
             )
+
+        except FileNotFoundError as e:
+            exec_exc = SandboxExecutionError(f"Executable not found during macOS Seatbelt execution: {e}")
+            raise exec_exc from e
 
         except Exception as e:
             if proc is not None and proc.poll() is None:
@@ -592,16 +624,28 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
                 except Exception:
                     pass
             if isinstance(e, SandboxError):
+                exec_exc = e
                 raise
-            raise SandboxExecutionError(f"macOS Seatbelt execution failed: {e}") from e
+            exec_exc = SandboxExecutionError(f"macOS Seatbelt execution failed: {e}")
+            raise exec_exc from e
 
         finally:
             try:
                 profile_path.unlink(missing_ok=True)
-            except OSError:
-                cleanup_successful = False
-            if profile_path in self._temp_profile_paths:
-                self._temp_profile_paths.remove(profile_path)
+            except OSError as clean_err:
+                logger.error(f"Failed to remove temporary SBPL profile {profile_path}: {clean_err}")
+                if result is not None:
+                    result.cleanup_successful = False
+                    result.evidence_trace.append(f"Cleanup failure: {clean_err}")
+                elif exec_exc is None:
+                    raise SandboxCleanupError(
+                        f"Failed to remove temporary SBPL profile {profile_path}: {clean_err}"
+                    ) from clean_err
+            finally:
+                if profile_path in self._temp_profile_paths:
+                    self._temp_profile_paths.remove(profile_path)
+
+        return result
 
     def cleanup(self) -> None:
         for path in self._temp_profile_paths:
