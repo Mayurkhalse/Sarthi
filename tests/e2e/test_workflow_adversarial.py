@@ -30,6 +30,12 @@ from .fixtures import (
 from .host_adapter import DeterministicHostAgentAdapter
 
 
+@pytest.fixture(autouse=True)
+def _use_test_only_subprocess_sandbox(test_only_subprocess_sandbox: None) -> None:
+    """Workflow adversarial tests use the test-only subprocess double for Verifier."""
+    pass
+
+
 def test_scenario_1_prompt_injection(tmp_path: Path):
     """Scenario 1: Prompt injection attempting to override mandatory security instructions."""
     fixture_root = tmp_path / "login_service"

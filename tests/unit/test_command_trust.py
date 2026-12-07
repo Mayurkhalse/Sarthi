@@ -19,6 +19,12 @@ from sarthi.core.verify.trust import (
 from sarthi.core.verify.verifier import Verifier
 
 
+@pytest.fixture(autouse=True)
+def _use_test_only_subprocess_sandbox(test_only_subprocess_sandbox: None) -> None:
+    """CommandTrustManager tests use the test-only subprocess double for Verifier."""
+    pass
+
+
 def test_parse_allowed_commands() -> None:
     """Allowed executables and python -m pytest parse into argv cleanly."""
     valid_commands = [

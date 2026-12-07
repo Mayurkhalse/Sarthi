@@ -31,6 +31,12 @@ from sarthi.mcp.tools import MCPToolHandlers
 
 from .fixtures import FASTAPI_SHIM, FASTAPI_TESTCLIENT_SHIM
 
+
+@pytest.fixture(autouse=True)
+def _use_test_only_subprocess_sandbox(test_only_subprocess_sandbox: None) -> None:
+    """E2E lifecycle tests use the test-only subprocess double for Verifier."""
+    pass
+
 RATE_LIMITING_TASK_PROMPT = "Add rate limiting to the /items endpoint using PostgreSQL-backed persistence."
 
 ITEMS_PYPROJECT_TOML = """[project]

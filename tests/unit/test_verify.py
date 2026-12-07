@@ -1,9 +1,17 @@
 from pathlib import Path
 
+import pytest
+
 from sarthi.core.models import Severity
 from sarthi.core.verify.verifier import Verifier
 
 FIXTURES_DIR = Path(__file__).resolve().parent.parent / "fixtures"
+
+
+@pytest.fixture(autouse=True)
+def _use_test_only_subprocess_sandbox(test_only_subprocess_sandbox: None) -> None:
+    """Non-sandbox Verifier unit tests use the test-only subprocess double."""
+    pass
 
 
 def test_verifier_catches_hardcoded_secrets():
