@@ -1,22 +1,22 @@
 # SEC-01D: Sandbox Enforcement in Verification Runners — Implementation Plan
 
-**Status:** PROPOSED IMPLEMENTATION PLAN (NOT YET IMPLEMENTED)  
+**Status:** IMPLEMENTED — UNIT & CROSS-PLATFORM CONTRACT TESTS PASSING (CI RUN PENDING PUSH)  
 **Target Milestone:** SEC-01D (Integration of `SandboxManager` into Sarthi Verification Pipeline)  
 **Prerequisite:** SEC-01C (OS-Level Subprocess Sandbox Backends — Complete & CI-Verified)
 
 ---
 
-## 1. Current Gap Analysis
+## 1. Implementation Summary
 
-While SEC-01C delivered and CI-verified OS-level sandbox backends for Linux (`LinuxBubblewrapBackend`), Windows (`WindowsAppContainerBackend`), and macOS (`MacOSSeatbeltBackend`, `DEPRECATED`), **Sarthi's verification pipeline does not yet enforce sandboxing by default**:
+SEC-01D wires `SandboxManager` directly into Sarthi's verification pipeline so all untrusted repository subprocesses invoked through [`Verifier`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/src/sarthi/core/verify/verifier.py) execute inside OS-enforced sandbox boundaries by default:
 
-| Component | Current State | Security Gap |
-|---|---|---|
-| [`Verifier`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/src/sarthi/core/verify/verifier.py) | Accepts `trust_mgr`, constructs `TestRunner(self.trust_mgr)` with `sandbox_mgr=None`, and constructs `RuffRunner()`, `SemgrepRunner()`, `ESLintRunner()` without `SandboxManager`. | Untrusted repository commands execute directly under the developer's host security context. |
-| [`TestRunner`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/src/sarthi/core/verify/runners/tests.py) | Accepts optional `sandbox_mgr: SandboxManager \| None = None` and routes `run()` through `sandbox_mgr.run()` when provided; falls back to `subprocess.run()` when `sandbox_mgr is None`. | `Verifier` never passes a `SandboxManager` instance, so `TestRunner` runs unsandboxed in production `verify()` calls. |
-| [`ESLintRunner`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/src/sarthi/core/verify/runners/eslint.py) | No `sandbox_mgr` parameter; calls `subprocess.run(..., timeout=45)` directly and swallows exceptions (`except Exception: pass`). | `eslint.config.js` executes arbitrary JavaScript on the host; errors are silently ignored. |
-| [`SemgrepRunner`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/src/sarthi/core/verify/runners/semgrep.py) | No `sandbox_mgr` parameter; calls `subprocess.run(..., timeout=45)` directly and swallows exceptions (`except Exception: pass`). | Runs unsandboxed and silently ignores execution/sandbox failures. |
-| [`RuffRunner`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/src/sarthi/core/verify/runners/ruff.py) | No `sandbox_mgr` parameter; runs batched `subprocess.run(..., timeout=30)` with `SkippedCheck` reporting. | Runs unsandboxed against untrusted repository files. |
+| Component | Integration State | Sandbox Policy | Fail-Closed Behavior |
+|---|---|---|---|
+| [`Verifier`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/src/sarthi/core/verify/verifier.py) | Accepts optional `sandbox_mgr` and `sandbox_policy`; defaults to a single shared `SandboxManager()` injected into all 4 runners. | Propagated or runner-default policy | Never operates silently unsandboxed. |
+| [`TestRunner`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/src/sarthi/core/verify/runners/tests.py) | Executes via `sandbox_mgr.run()` after `CommandTrustManager` approval. | `STAGED_ISOLATED` + `BLOCKED` | `SandboxError` → `Finding`; cleanup failure → `SkippedCheck`. |
+| [`ESLintRunner`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/src/sarthi/core/verify/runners/eslint.py) | Executes via `sandbox_mgr.run()`; silent `except Exception: pass` removed. | `STAGED_ISOLATED` + `BLOCKED` | `SandboxError` / timeout / cleanup failure → `SkippedCheck(required=True)`. |
+| [`SemgrepRunner`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/src/sarthi/core/verify/runners/semgrep.py) | Executes via `sandbox_mgr.run()`; silent `except Exception: pass` removed. | `READ_ONLY_WORKSPACE` + `BLOCKED` + `read_only_paths=[standards/verifiers/semgrep]` | `SandboxError` / timeout / cleanup failure → `SkippedCheck(required=False)`. |
+| [`RuffRunner`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/src/sarthi/core/verify/runners/ruff.py) | Executes batched (`BATCH_SIZE = 100`) via `sandbox_mgr.run()`, bounded by `ctx.deadline`. | `READ_ONLY_WORKSPACE` + `BLOCKED` | `SandboxError` stops batching and records `SkippedCheck(required=True)`. |
 
 ---
 
@@ -72,13 +72,8 @@ While SEC-01C delivered and CI-verified OS-level sandbox backends for Linux (`Li
 
 ---
 
-## 3. Verification & Rollout Plan
+## 3. Verification Evidence
 
-1. **Unit Tests:**
-   - Mocked `SandboxManager` injection tests for `Verifier`, `TestRunner`, `ESLintRunner`, `SemgrepRunner`, and `RuffRunner`.
-   - Fail-closed tests verifying `SandboxCapabilityUnavailableError` produces `VerifyReport.status == "incomplete"` (never `"passed"` or unsandboxed fallback).
-   - Trust-gate ordering tests verifying `CommandTrustManager` blocks unapproved commands before `SandboxManager.run()` is called.
-2. **Integration & Adversarial Tests:**
-   - End-to-end `Verifier.verify()` tests with a malicious `conftest.py` / `eslint.config.js` attempting host file read (`~/.ssh`) and outbound socket connection inside the sandbox.
-3. **CI Verification:**
-   - Run the runner integration suite across Linux, Windows, and macOS in GitHub Actions alongside existing unit and kernel penetration suites.
+1. **Runner Isolation Unit Tests ([`tests/unit/test_verify_runner_sandboxing.py`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/tests/unit/test_verify_runner_sandboxing.py)):** 11 passed locally (DI, `NullSandboxBackend` fail-closed, no `subprocess.run` fallback, trust-before-sandbox ordering, `STAGED_ISOLATED` / `READ_ONLY_WORKSPACE` policies, Semgrep rule path exposure, Ruff batching & deadline).
+2. **Cross-Platform Integration Tests ([`tests/integration/test_verify_sandbox_cross_platform.py`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/tests/integration/test_verify_sandbox_cross_platform.py)):** 2 passed locally (Linux/Windows contract tests + macOS fail-closed default / explicit opt-in with unsupported limits); 1 live `@pytest.mark.security_ci_only` adversarial `Verifier` + `TestRunner` test ready for CI execution.
+3. **Note on CI:** Remote GitHub Actions execution for SEC-01D is pending push.
