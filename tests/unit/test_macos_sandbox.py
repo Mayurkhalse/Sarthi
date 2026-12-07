@@ -202,7 +202,7 @@ def test_sbpl_filesystem_policy_translation(tmp_path: Path) -> None:
         writable_paths=[rw_extra],
     )
     rw_sbpl = backend.generate_sbpl_profile(rw_policy, tmp_path)
-    assert f'(allow file-read* file-write* (subpath "{ws_str}"))' in rw_sbpl
+    assert f'(allow file-read* file-write* file-map-executable (subpath "{ws_str}"))' in rw_sbpl
     assert str(ro_extra.resolve()).replace("\\", "\\\\") in rw_sbpl
     assert str(rw_extra.resolve()).replace("\\", "\\\\") in rw_sbpl
 
@@ -211,8 +211,8 @@ def test_sbpl_filesystem_policy_translation(tmp_path: Path) -> None:
         allow_deprecated_mechanisms=True,
     )
     ro_sbpl = backend.generate_sbpl_profile(ro_policy, tmp_path)
-    assert f'(allow file-read* (subpath "{ws_str}"))' in ro_sbpl
-    assert f'(allow file-read* file-write* (subpath "{ws_str}"))' not in ro_sbpl
+    assert f'(allow file-read* file-map-executable (subpath "{ws_str}"))' in ro_sbpl
+    assert f'(allow file-read* file-write* file-map-executable (subpath "{ws_str}"))' not in ro_sbpl
 
 
 def test_sbpl_network_policy_translation(tmp_path: Path) -> None:

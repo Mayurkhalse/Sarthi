@@ -67,6 +67,7 @@ _SYSTEM_READONLY_SUBPATHS: tuple[str, ...] = (
     "/sbin",
     "/usr/sbin",
     "/private/var/db/dyld",
+    "/private/var/db/timezone",
     "/Library/Frameworks",
     "/opt/homebrew",
     "/usr/local",
@@ -293,9 +294,12 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
             "; Process & signal primitives required for subprocess execution",
             "(allow process-fork)",
             "(allow process-exec)",
+            "(allow process-info* (target self))",
             "(allow signal (target same-sandbox))",
             "(allow sysctl-read)",
             "(allow file-read-metadata)",
+            '(allow ipc-posix-shm-read-data (ipc-posix-name-prefix "apple.shm.notification_center"))',
+            '(allow mach-lookup (global-name "com.apple.system.logger") (global-name "com.apple.system.opendirectoryd.libinfo"))',
             "",
             "; Safe standard device nodes",
         ]
@@ -309,7 +313,8 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
         # System runtime read-only subpaths
         lines.append("; Read-only system libraries and runtimes")
         for sys_path in sorted(_SYSTEM_READONLY_SUBPATHS):
-            lines.append(f'(allow file-read* (subpath "{_escape_sbpl_string(sys_path)}"))')
+            escaped_sys = _escape_sbpl_string(sys_path)
+            lines.append(f'(allow file-read* file-map-executable (subpath "{escaped_sys}"))')
 
         # Discover Python runtime prefix & command binary prefix if outside standard system dirs
         runtime_ro_paths: set[str] = set()
@@ -329,24 +334,27 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
             if cmd_path.is_absolute():
                 try:
                     resolved_cmd = _validate_and_resolve_path(cmd_path)
-                    # Grant read-only access to the executable itself (not its parent dir if it's sensitive)
-                    lines.append(f'(allow file-read* (literal "{_escape_sbpl_string(str(resolved_cmd))}"))')
+                    # Grant read-only & executable-map access to the executable itself
+                    lines.append(
+                        f'(allow file-read* file-map-executable (literal "{_escape_sbpl_string(str(resolved_cmd))}"))'
+                    )
                 except SandboxInitializationError:
                     pass
 
         for rt_path in sorted(runtime_ro_paths):
-            lines.append(f'(allow file-read* (subpath "{_escape_sbpl_string(rt_path)}"))')
+            escaped_rt = _escape_sbpl_string(rt_path)
+            lines.append(f'(allow file-read* file-map-executable (subpath "{escaped_rt}"))')
         lines.append("")
 
         # Workspace access according to FilesystemPolicy
         lines.append(f"; Workspace confinement ({policy.filesystem.value})")
         if policy.filesystem == FilesystemPolicy.READ_ONLY_WORKSPACE:
-            lines.append(f'(allow file-read* (subpath "{ws_escaped}"))')
+            lines.append(f'(allow file-read* file-map-executable (subpath "{ws_escaped}"))')
         elif policy.filesystem in (
             FilesystemPolicy.STAGED_ISOLATED,
             FilesystemPolicy.READ_WRITE_WORKSPACE,
         ):
-            lines.append(f'(allow file-read* file-write* (subpath "{ws_escaped}"))')
+            lines.append(f'(allow file-read* file-write* file-map-executable (subpath "{ws_escaped}"))')
         else:
             raise SandboxInitializationError(f"Unsupported filesystem policy: {policy.filesystem}")
 
