@@ -222,7 +222,17 @@ def test_adversarial_network_loopback_isolation(
         def log_message(self, format: str, *args: object) -> None:
             pass
 
-    server = HTTPServer(("127.0.0.1", 0), _Handler)
+    class _NoLookupHTTPServer(HTTPServer):
+        def server_bind(self) -> None:
+            # Skip slow socket.getfqdn() reverse DNS lookup on CI runners
+            import socketserver
+
+            socketserver.TCPServer.server_bind(self)
+            host, port_num = self.server_address[:2]
+            self.server_name = str(host)
+            self.server_port = int(port_num)
+
+    server = _NoLookupHTTPServer(("127.0.0.1", 0), _Handler)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
