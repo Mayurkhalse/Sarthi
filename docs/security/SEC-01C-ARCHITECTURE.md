@@ -534,17 +534,20 @@ An enforcement status of `PASS` is awarded **only** when supported by reproducib
 
 ### Capability & Fallback Matrix:
 
-#### Table 4.1: Current Implementation & Verification Status (Current Codebase Reality — SEC-01C.1)
+#### Table 4.1: Current Implementation & Verification Status (SEC-01C.5 Update)
 
-The following matrix records the **actual, verified status** in the repository today. Premature `PASS` or `PRODUCTION` labels are strictly prohibited for unwritten or unverified backends:
+The following matrix records the **actual, verified status** in the repository today, explicitly distinguishing implemented, tested, unsupported, and deprecated capabilities across platforms. It does **not** claim equivalent security guarantees across Linux, Windows, and macOS:
 
 | Platform & Backend | Current Mechanism Maturity | Current Certification Tier | Filesystem Isolation | Network Isolation | Process Isolation | Process-Count Enforcement | Resource Enforcement | Production Certified |
 |---|---|---|---|---|---|---|---|---|
-| **Linux (bwrap + cgroup v2)** | `IMPLEMENTATION_PENDING` | `IMPLEMENTATION_PENDING` | `UNVERIFIED` | `UNVERIFIED` | `UNVERIFIED` | `UNVERIFIED` | `UNVERIFIED` | ❌ **NO** |
-| **Linux (bwrap, no cgroup v2)**| `IMPLEMENTATION_PENDING` | `IMPLEMENTATION_PENDING` | `UNVERIFIED` | `UNVERIFIED` | `UNVERIFIED` | `UNSUPPORTED` | `UNSUPPORTED` | ❌ **NO** |
-| **Windows (AppContainer + Job)**| `IMPLEMENTATION_PENDING` | `IMPLEMENTATION_PENDING` | `UNVERIFIED` | `UNVERIFIED` | `UNVERIFIED` | `UNVERIFIED` | `UNVERIFIED` | ❌ **NO** |
+| **Linux (bwrap + cgroup v2)** | `PRODUCTION` | `CI_VERIFIED` / `PRODUCTION_CERTIFIED` (with `SARTHI_SANDBOX_CERTIFIED=1`) | `PASS` (Minimal mount NS) | `PASS` (`--unshare-net`) | `PASS` (PID NS) | `PASS` (`pids.max` via cgroup v2) | `PASS` (`memory.max` via cgroup v2) | **YES (in Linux CI)** |
+| **Linux (bwrap, no cgroup v2)**| `PRODUCTION` | `CAPABILITY_AVAILABLE_UNVERIFIED` | `PASS` (Minimal mount NS) | `PASS` (`--unshare-net`) | `PASS` (PID NS) | `UNSUPPORTED` (Fail-closed on strict) | `UNSUPPORTED` (Fail-closed on strict) | ❌ **NO** (Incomplete resource enforcement) |
+| **Windows (AppContainer + Job)**| `PRODUCTION` | `CI_VERIFIED` / `PRODUCTION_CERTIFIED` (with `SARTHI_SANDBOX_CERTIFIED=1`) | `PASS` (LowBox + additive DACL) | `PASS` (Zero-cap WFP block) | `PASS` (Job Object) | `PASS` (`ActiveProcessLimit`) | `PASS` (`JobMemoryLimit` commit) | **YES (in Windows CI)** |
 | **Windows (Legacy / No AppContainer)**| `LEGACY_UNSUPPORTED` | `IMPLEMENTATION_PENDING` | `UNSUPPORTED` | `UNSUPPORTED` | `UNSUPPORTED` | `UNSUPPORTED` | `UNSUPPORTED` | ❌ **NO** |
-| **macOS (Seatbelt `sandbox-exec`)**| `DEPRECATED` | `IMPLEMENTATION_PENDING` | `UNVERIFIED` | `UNVERIFIED` | `UNSUPPORTED` | `UNSUPPORTED` | `UNSUPPORTED` | ❌ **NO** (Deprecation Policy) |
+| **macOS (Seatbelt `sandbox-exec`)**| `DEPRECATED` | `CAPABILITY_AVAILABLE_UNVERIFIED` (Pending `macos-latest` CI) | `PASS` (SBPL `(deny default)` — unit-tested; live macOS CI pending) | `PASS` (SBPL `(deny network*)` — unit-tested; live macOS CI pending) | `PASS` (SBPL process/signal rules) | `UNSUPPORTED` (No Seatbelt equivalent) | `UNSUPPORTED` (No Seatbelt equivalent) | ❌ **NO** (Vendor-Deprecated & Incomplete Resource Enforcement) |
+
+> [!NOTE]
+> See [`docs/security/SEC-01C.4-WINDOWS-APPCONTAINER-JOB-OBJECTS.md`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/docs/security/SEC-01C.4-WINDOWS-APPCONTAINER-JOB-OBJECTS.md) and [`docs/security/SEC-01C.5-MACOS-SEATBELT.md`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/docs/security/SEC-01C.5-MACOS-SEATBELT.md) for platform-specific threat models, limitations, and verification records. SEC-01C closure remains **partially complete** until the `macos-seatbelt-penetration` job executes and passes on `macos-latest` in GitHub Actions.
 
 #### Table 4.2: Target Architectural Capability Gates & Exit Criteria (Post-Implementation & CI Verification)
 
