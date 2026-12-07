@@ -15,6 +15,8 @@ from sarthi.core.models import (
 from sarthi.core.pathguard import PathGuard
 from sarthi.core.rules import RuleLoader, RuleSelector
 from sarthi.core.sandbox.git import SterileGitExecutor
+from sarthi.core.sandbox.manager import SandboxManager
+from sarthi.core.sandbox.policy import SandboxPolicy
 from sarthi.core.verify.runners import (
     ChecklistRunner,
     ESLintRunner,
@@ -38,12 +40,16 @@ class Verifier:
         root: Path | str,
         trust_mgr: CommandTrustManager | None = None,
         fail_on_override: Severity | str | None = None,
+        sandbox_mgr: SandboxManager | None = None,
+        sandbox_policy: SandboxPolicy | None = None,
     ) -> None:
         self.root = Path(root).resolve()
         self.pathguard = PathGuard(self.root)
         self.context_builder = ContextBuilder(self.root)
         self.rule_loader = RuleLoader()
         self.trust_mgr = trust_mgr or CommandTrustManager()
+        self.sandbox_mgr = sandbox_mgr if sandbox_mgr is not None else SandboxManager()
+        self.sandbox_policy = sandbox_policy
         if isinstance(fail_on_override, str):
             fail_on_override = Severity(fail_on_override.lower())
         self.fail_on_override = fail_on_override
@@ -194,7 +200,7 @@ class Verifier:
             RuffRunner(),
             SemgrepRunner(),
             ESLintRunner(),
-            TestRunner(self.trust_mgr),
+            TestRunner(self.trust_mgr, sandbox_mgr=self.sandbox_mgr),
             checklist_runner,
         ]
 
