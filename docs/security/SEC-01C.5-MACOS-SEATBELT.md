@@ -1,6 +1,6 @@
 # SEC-01C.5: macOS Seatbelt Subprocess Sandbox Architecture (`sandbox-exec`)
 
-**Status:** IMPLEMENTED — PENDING REMOTE `macos-latest` CI VERIFICATION  
+**Status:** COMPLETE — VERIFIED ON `macos-latest` CI (DEPRECATED MECHANISM)  
 **Document Version:** 1.0.0  
 **Target Milestone:** SEC-01C.5 (macOS Seatbelt Backend & Deprecated-Mechanism Guardrails)  
 **Implementation Modules:**
@@ -29,7 +29,7 @@ Accordingly, `MacOSSeatbeltBackend` enforces strict architectural guardrails:
 
 - **Default-Deny Baseline:** Starts with `(deny default)`.
 - **Process & Runtime Primitives:** Permits `(allow process-fork)`, `(allow process-exec)`, `(allow signal (target same-sandbox))`, `(allow sysctl-read)`, and `(allow file-read-metadata)` (stat/lstat traversal without file content or directory listing access).
-- **Minimal System Runtime Reads:** Grants read-only `(subpath ...)` access to macOS system libraries (`/System`, `/usr/lib`, `/usr/share`, `/usr/bin`, `/bin`, `/sbin`, `/usr/sbin`, `/private/var/db/dyld`, `/Library/Frameworks`, `/opt/homebrew`, `/usr/local`), safe device nodes (`/dev/null`, `/dev/urandom`, `/dev/random`, `/dev/zero`, `/dev/dtracehelper`), and the active Python prefix (`sys.prefix`, `sys.base_prefix`, excluding `HOME` and `/`).
+- **Minimal System Runtime Reads:** Grants read-only and `file-map-executable` `(subpath ...)` access to macOS system libraries (`/System`, `/usr/lib`, `/usr/share`, `/usr/bin`, `/bin`, `/sbin`, `/usr/sbin`, `/private/var/db/dyld`, `/private/var/db/timezone`, `/Library/Frameworks`, `/opt/homebrew`, `/usr/local`), imports `(import "system.sb")` for `libSystem`/`dyld`/`CoreFoundation` initialization, safe device nodes (`/dev/null`, `/dev/urandom`, `/dev/random`, `/dev/zero`, `/dev/dtracehelper`), and the active Python prefix (`sys.prefix`, `sys.base_prefix`, excluding `HOME` and `/`).
 - **Workspace Confinement:**
   - `STAGED_ISOLATED` / `READ_WRITE_WORKSPACE`: `(allow file-read* file-write* (subpath "<resolved_workspace>"))`
   - `READ_ONLY_WORKSPACE`: `(allow file-read* (subpath "<resolved_workspace>"))`
@@ -70,6 +70,11 @@ Accordingly, `MacOSSeatbeltBackend` enforces strict architectural guardrails:
 
 ## 5. Test Coverage & Verification Evidence
 
-- **Unit Tests ([`tests/unit/test_macos_sandbox.py`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/tests/unit/test_macos_sandbox.py)):** 20 unit tests covering initialization, `MechanismMaturity.DEPRECATED`, default rejection, explicit opt-in, SBPL determinism, filesystem/network translation, path validation, escaping/injection resistance, safe argument arrays, timeout/process-group termination, temp cleanup, and error propagation. Verified locally (20 passed).
-- **Kernel Penetration Suite ([`tests/e2e/test_macos_sandbox_kernel_penetration.py`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/tests/e2e/test_macos_sandbox_kernel_penetration.py)):** 9 live adversarial tests marked `@pytest.mark.security_ci_only`, skipped on non-Darwin hosts.
-- **CI Integration ([`.github/workflows/security-sandbox.yml`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/.github/workflows/security-sandbox.yml)):** `macos-seatbelt-penetration` job added on `macos-latest`. **Pending remote GitHub Actions execution** (not yet pushed/triggered from this local workspace).
+- **Unit Tests ([`tests/unit/test_macos_sandbox.py`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/tests/unit/test_macos_sandbox.py)):** 22 unit tests covering initialization, `MechanismMaturity.DEPRECATED`, default rejection, explicit opt-in, SBPL determinism, filesystem/network translation, path validation, escaping/injection resistance, safe argument arrays, timeout/process-group termination, temp cleanup, and error propagation. Verified locally (22 passed) and in GitHub Actions `macos-latest` CI.
+- **Kernel Penetration Suite ([`tests/e2e/test_macos_sandbox_kernel_penetration.py`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/tests/e2e/test_macos_sandbox_kernel_penetration.py)):** 9 live adversarial tests marked `@pytest.mark.security_ci_only`, executed directly against Darwin `sandbox-exec` on `macos-latest` in CI (skipped on non-Darwin hosts).
+- **CI Integration ([`.github/workflows/security-sandbox.yml`](file:///c:/Users/Mayur/Desktop/Projects/ForgeCore/.github/workflows/security-sandbox.yml)):** Verified passing on GitHub Actions:
+  - **Workflow Run URL:** `https://github.com/Mayurkhalse/Sarthi/actions/runs/47863890133`
+  - **Run ID:** `47863890133`
+  - **Commit SHA:** `4648ba6c36ef7f1e996827d660167d9ea4c40173`
+  - **Job (`macos-seatbelt-penetration`):** `completed` / `success` (all unit and adversarial penetration tests passed on `macos-latest`; `macos-seatbelt-penetration-report` artifact uploaded).
+  - **Preserved Limitations:** `mechanism_maturity` remains `DEPRECATED`, `allow_deprecated_mechanisms=True` remains mandatory, `process_count_enforcement` and `resource_enforcement` remain `UNSUPPORTED`, and `is_production_certified` remains `False`.
