@@ -290,6 +290,7 @@ class MacOSSeatbeltBackend(BaseSandboxBackend):
             "(version 1)",
             "; Sarthi macOS Seatbelt Profile (DEPRECATED OS Mechanism)",
             "(deny default)",
+            '(import "system.sb")',
             "",
             "; Process & signal primitives required for subprocess execution",
             "(allow process-fork)",
