@@ -197,7 +197,7 @@ class Verifier:
         checklist_runner = ChecklistRunner(active_rules)
         all_runners = [
             SecretsRunner(),
-            RuffRunner(),
+            RuffRunner(sandbox_mgr=self.sandbox_mgr, sandbox_policy=self.sandbox_policy),
             SemgrepRunner(sandbox_mgr=self.sandbox_mgr, sandbox_policy=self.sandbox_policy),
             ESLintRunner(sandbox_mgr=self.sandbox_mgr, sandbox_policy=self.sandbox_policy),
             TestRunner(

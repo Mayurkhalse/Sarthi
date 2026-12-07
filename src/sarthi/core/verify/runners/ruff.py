@@ -8,6 +8,14 @@ import time
 from pathlib import Path
 
 from sarthi.core.models import Finding, RunContext, Severity, SkippedCheck
+from sarthi.core.sandbox.exceptions import SandboxError
+from sarthi.core.sandbox.manager import SandboxManager
+from sarthi.core.sandbox.policy import (
+    FilesystemPolicy,
+    NetworkPolicy,
+    ResourceLimits,
+    SandboxPolicy,
+)
 from sarthi.core.verify.runners.base import Runner
 from sarthi.core.verify.trust import build_sanitized_subprocess_env
 
@@ -17,7 +25,14 @@ BATCH_SIZE = 100
 class RuffRunner(Runner):
     """Executes Ruff linter and static security analysis on Python files."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        sandbox_mgr: SandboxManager | None = None,
+        sandbox_policy: SandboxPolicy | None = None,
+    ) -> None:
+        # Note: sandbox_mgr=None is strictly for standalone/unit-test usage; Verifier always injects SandboxManager.
+        self.sandbox_mgr = sandbox_mgr
+        self.sandbox_policy = sandbox_policy
         self.skipped: list[SkippedCheck] = []
 
     @property
@@ -71,19 +86,60 @@ class RuffRunner(Runner):
             cmd = [bin_path, "check", "--force-exclude", "--output-format=json", *file_args]
 
             safe_env = build_sanitized_subprocess_env(ctx.project_root)
+            timeout_seconds = 30.0
+            if ctx.deadline is not None:
+                timeout_seconds = min(timeout_seconds, max(0.1, ctx.deadline - time.perf_counter()))
+
             try:
-                res = subprocess.run(
-                    cmd,
-                    cwd=str(ctx.project_root),
-                    env=safe_env,
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                )
+                if self.sandbox_mgr is not None:
+                    active_policy = self.sandbox_policy or SandboxPolicy(
+                        network=NetworkPolicy.BLOCKED,
+                        filesystem=FilesystemPolicy.READ_ONLY_WORKSPACE,
+                        limits=ResourceLimits(timeout_seconds=timeout_seconds),
+                    )
+                    sandbox_res = self.sandbox_mgr.run(
+                        cmd,
+                        ctx.project_root,
+                        policy=active_policy,
+                        custom_env=safe_env,
+                    )
+                    if not sandbox_res.cleanup_successful:
+                        self.skipped.append(
+                            SkippedCheck(
+                                check="ruff",
+                                reason=f"Batch {batch_idx}/{len(batches)} sandbox cleanup failed.",
+                                required=self.required,
+                            )
+                        )
+                    if sandbox_res.timed_out:
+                        self.skipped.append(
+                            SkippedCheck(
+                                check="ruff",
+                                reason=f"Batch {batch_idx}/{len(batches)} timed out after {timeout_seconds:.1f}s",
+                                required=self.required,
+                            )
+                        )
+                        continue
+                    returncode = sandbox_res.exit_code
+                    stdout_raw = sandbox_res.stdout
+                    stderr_raw = sandbox_res.stderr
+                else:
+                    res = subprocess.run(
+                        cmd,
+                        cwd=str(ctx.project_root),
+                        env=safe_env,
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout_seconds,
+                        shell=False,
+                    )
+                    returncode = res.returncode
+                    stdout_raw = res.stdout
+                    stderr_raw = res.stderr
 
                 # Ruff exit codes: 0 = clean, 1 = rule violations found, >1 = error
-                if res.returncode not in (0, 1):
-                    err_msg = res.stderr.strip() or f"exited with code {res.returncode}"
+                if returncode not in (0, 1):
+                    err_msg = stderr_raw.strip() or f"exited with code {returncode}"
                     self.skipped.append(
                         SkippedCheck(
                             check="ruff",
@@ -92,7 +148,7 @@ class RuffRunner(Runner):
                     )
                     continue
 
-                stdout = res.stdout.strip()
+                stdout = stdout_raw.strip()
                 if not stdout:
                     continue
 
@@ -140,6 +196,15 @@ class RuffRunner(Runner):
                         )
                     )
 
+            except SandboxError as e:
+                self.skipped.append(
+                    SkippedCheck(
+                        check="ruff",
+                        reason=f"Batch {batch_idx}/{len(batches)} sandbox isolation error: {e}",
+                        required=self.required,
+                    )
+                )
+                break
             except subprocess.TimeoutExpired:
                 self.skipped.append(
                     SkippedCheck(
